@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Nightfall: Tiny Survivors</title>
+<style>
+  :root { --bg:#0b1020; --bg2:#151a2f; --fg:#e5e7eb; }
+  html, body { margin:0; padding:0; background:var(--bg); color:var(--fg);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; height:100%; overscroll-behavior:none; }
+  body { display:flex; flex-direction:column; touch-action:none; }
+  header { padding:8px 12px; display:flex; gap:8px; align-items:center; justify-content:space-between;
+    backdrop-filter: blur(8px); background:rgba(255,255,255,0.05); position:sticky; top:0; z-index:4; }
+  .btn { background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); padding:10px 14px; border-radius:12px; color:white; }
+  #wrap { position:relative; flex:1; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; background: radial-gradient(circle at 50% 20%, #0f172a, #0b1020); touch-action:none; }
+  /* Virtual joystick */
+  #stickZone { position:absolute; left:12px; bottom:12px; width:36%; max-width:320px; aspect-ratio:1/1; border-radius:50%;
+    background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.15); touch-action:none; z-index:3; }
+  #stickNub { position:absolute; left:50%; top:50%; width:40%; aspect-ratio:1/1; transform: translate(-50%, -50%);
+    border-radius:50%; background:rgba(255,255,255,0.15); border:1px solid rgba(255,255,255,0.25); }
+  #hud { position:absolute; right:12px; bottom:12px; display:flex; flex-direction:column; gap:8px; z-index:3; }
+  #hud .btn { min-width:120px; padding:10px 16px; }
+  .hint { font-size:12px; opacity:.8; }
+  /* Level-up modal */
+  #modal { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,0.6); backdrop-filter: blur(4px); z-index:4; }
+  #modal .card { max-width:720px; width:92%; background:rgba(2,6,23,0.9); border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:16px; }
+  #choices { display:grid; gap:10px; grid-template-columns: repeat(1, minmax(0,1fr)); }
+  @media (min-width: 720px) { #choices { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+  .choice { text-align:left; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); padding:14px; border-radius:14px; color:white; }
+  .choice:hover { background:rgba(255,255,255,0.1); }
+  /* Achievements toasts */
+  #toasts { position:absolute; top:70px; right:16px; display:flex; flex-direction:column; gap:8px; z-index:5; }
+  .toast { background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:white; padding:8px 12px; border-radius:12px; }
+  /* Combo meter line */
+  #combo { position:absolute; left:50%; transform:translateX(-50%); top:8px; min-width:200px; z-index:3;
+    background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); padding:6px 10px; border-radius:999px; }
+  #comboBar { height:6px; border-radius:999px; background:#34d399; width:0%; margin-top:6px; }
+</style>
+</head>
+<body>
+  <header>
+    <div>Nightfall: Tiny Survivors</div>
+    <div class="hint">Thumbstick to move • Auto-fire • Dash button • Pause/Restart on the right</div>
+    <div style="display:flex; gap:8px">
+      <button id="btnPause" type="button" class="btn">Pause</button>
+      <button id="btnRestart" type="button" class="btn">Restart</button>
+    </div>
+  </header>
+  <div id="wrap">
+    <div id="combo">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div id="comboTxt">Combo x1.0</div>
+        <div id="dashTxt">Dash Ready</div>
+      </div>
+      <div id="comboBar"></div>
+    </div>
+    <canvas id="game"></canvas>
+    <div id="toasts"></div>
+    <div id="stickZone"><div id="stickNub"></div></div>
+    <div id="hud">
+      <button id="btnDash" type="button" class="btn">Dash</button>
+      <button id="btnFullscreen" type="button" class="btn">Fullscreen</button>
+      <button id="btnAddToHome" type="button" class="btn">Add to Home</button>
+    </div>
+    <!-- Level-up modal -->
+    <div id="modal">
+      <div class="card">
+        <div style="font-weight:700; margin-bottom:8px;">Level Up! Pick an upgrade</div>
+        <div id="choices"></div>
+      </div>
+    </div>
+  </div>
+<script src="game.js"></script>
+<script>
+document.addEventListener('touchmove', function(e){ if(e.target.closest('#stickZone')) e.preventDefault(); }, { passive:false });
+let deferredPrompt;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredPrompt = e; });
+document.getElementById('btnAddToHome').addEventListener('click', async () => {
+  if (deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; }
+  else alert('In Safari: Share → Add to Home Screen');
+});
+document.getElementById('btnFullscreen').addEventListener('click', () => {
+  const el = document.documentElement;
+  if (!document.fullscreenElement) { (el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen).call(el); }
+  else { (document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen).call(el); }
+});
+function toast(text){
+  const t = document.createElement('div'); t.className='toast'; t.textContent=text;
+  document.getElementById('toasts').appendChild(t);
+  setTimeout(()=>{ t.style.opacity='0'; t.style.transition='opacity .3s'; setTimeout(()=>t.remove(),300); }, 1800);
+}
+function bindUI(){
+  const api = window.nightfallAPI;
+  if (!api) return;
+  document.getElementById('btnPause').onclick   = api.togglePause;
+  document.getElementById('btnRestart').onclick = api.reset;
+  document.getElementById('btnDash').onclick    = api.dash;
+  api.onLevelUp((options, choose)=>{
+    const modal = document.getElementById('modal'); const wrap = document.getElementById('choices');
+    wrap.innerHTML = '';
+    options.forEach(opt => {
+      const btn = document.createElement('button');
+      btn.className='choice'; btn.innerHTML = '<div style="font-weight:700">'+opt.name+'</div><div style="opacity:.85; font-size:14px;">'+opt.desc+'</div>';
+      btn.onclick = ()=>{ modal.style.display='none'; choose(opt.key); };
+      wrap.appendChild(btn);
+    });
+    modal.style.display = 'flex';
+  });
+  api.onUIUpdate((ui)=>{
+    document.getElementById('comboTxt').textContent = 'Combo x' + ui.combo.toFixed(1);
+    document.getElementById('dashTxt').textContent = ui.dashReady ? 'Dash Ready' : 'Dash…';
+    document.getElementById('comboBar').style.width = Math.min(100, ui.comboFill*100) + '%';
+  });
+  api.onToast(toast);
+}
+window.addEventListener('nightfall-ready', bindUI);
+if (document.readyState !== 'loading') bindUI(); else window.addEventListener('DOMContentLoaded', bindUI);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+</script>
+</body>
+</html>
